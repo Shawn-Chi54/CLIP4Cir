@@ -261,3 +261,16 @@ cython_debug/
 #.idea/
 
 # End of https://www.toptal.com/developers/gitignore/api/pycharm+all,python,opencv
+# Research project files
+checkpoints/
+fashion-iq/
+fashionIQ_dataset/
+data/
+datasets/
+outputs/
+runs/
+
+# Model weights
+*.pt
+*.pth
+*.ckpt
