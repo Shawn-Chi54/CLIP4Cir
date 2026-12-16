@@ -3,6 +3,7 @@ import json
 import multiprocessing
 from argparse import ArgumentParser
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
 from statistics import mean, harmonic_mean, geometric_mean
 from typing import List
@@ -45,7 +46,7 @@ def combiner_training_fiq(train_dress_types: List[str], val_dress_types: List[st
                 fine-tuned version of clip you should provide `clip_model_path` as kwarg.
     """
 
-    training_start = datetime.now().strftime("%Y-%m-%d_%H:%M:%S")
+    training_start = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     training_path: Path = Path(
         base_path / f"models/combiner_trained_on_fiq_{clip_model_name}_{training_start}")
     training_path.mkdir(exist_ok=False, parents=True)
@@ -229,7 +230,7 @@ def combiner_training_fiq(train_dress_types: List[str], val_dress_types: List[st
 
 def combiner_training_cirr(projection_dim: int, hidden_dim: int, num_epochs: int, clip_model_name: str,
                            combiner_lr: float, batch_size: int, clip_bs: int, validation_frequency: int, transform: str,
-                           save_training: bool, save_best: bool, **kwargs):
+                           save_training: bool, save_best: bool, max_steps: int = 0, **kwargs):
     """
     Train the Combiner on CIRR dataset keeping frozen the CLIP model
     :param projection_dim: Combiner projection dimension
@@ -244,11 +245,12 @@ def combiner_training_cirr(projection_dim: int, hidden_dim: int, num_epochs: int
                 targetpad is also required to provide `target_ratio` kwarg.
     :param save_training: when True save the weights of the Combiner network
     :param save_best: when True save only the weights of the best Combiner wrt three different averages of the metrics
+    :param max_steps: maximum training batches per epoch, or zero for a full epoch
     :param kwargs: if you use the `targetpad` transform you should prove `target_ratio` as kwarg. If you want to load a
                 fine-tuned version of clip you should provide `clip_model_path` as kwarg.
     """
 
-    training_start = datetime.now().strftime("%Y-%m-%d_%H:%M:%S")
+    training_start = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     training_path: Path = Path(
         base_path / f"models/combiner_trained_on_cirr_{clip_model_name}_{training_start}")
     training_path.mkdir(exist_ok=False, parents=True)
@@ -313,16 +315,20 @@ def combiner_training_cirr(projection_dim: int, hidden_dim: int, num_epochs: int
 
     # Start with the training loop
     print('Training loop started')
+    steps_per_epoch = len(relative_train_loader)
+    if max_steps:
+        steps_per_epoch = min(steps_per_epoch, max_steps)
     for epoch in range(num_epochs):
         if torch.cuda.is_available():  # RuntimeError: "slow_conv2d_cpu" not implemented for 'Half'
             clip.model.convert_weights(clip_model)  # Convert CLIP model in fp16 to reduce computation and memory
         with experiment.train():
             train_running_results = {'images_in_epoch': 0, 'accumulated_train_loss': 0}
             combiner.train()
-            train_bar = tqdm(relative_train_loader, ncols=150)
+            train_batches = islice(relative_train_loader, max_steps or None)
+            train_bar = tqdm(train_batches, total=steps_per_epoch, ncols=150)
             for idx, (reference_images, target_images, captions) in enumerate(train_bar):  # Load a batch of triplets
                 images_in_batch = reference_images.size(0)
-                step = len(train_bar) * epoch + idx
+                step = steps_per_epoch * epoch + idx
 
                 optimizer.zero_grad()
 
@@ -433,6 +439,8 @@ if __name__ == '__main__':
     parser.add_argument("--combiner-lr", default=2e-5, type=float, help="Combiner learning rate")
     parser.add_argument("--batch-size", default=1024, type=int, help="Batch size of the Combiner training")
     parser.add_argument("--clip-bs", default=32, type=int, help="Batch size during CLIP feature extraction")
+    parser.add_argument("--max-steps", default=0, type=int,
+                        help="Maximum training batches per CIRR epoch (0 means unlimited)")
     parser.add_argument("--validation-frequency", default=3, type=int, help="Validation frequency expressed in epochs")
     parser.add_argument("--target-ratio", default=1.25, type=float, help="TargetPad target ratio")
     parser.add_argument("--transform", default="targetpad", type=str,
@@ -445,6 +453,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.dataset.lower() not in ['fashioniq', 'cirr']:
         raise ValueError("Dataset should be either 'CIRR' or 'FashionIQ")
+    if args.max_steps < 0:
+        parser.error("--max-steps must be non-negative")
+    if args.max_steps and args.dataset.lower() != 'cirr':
+        parser.error("--max-steps is only supported for CIRR")
 
     training_hyper_params = {
         "projection_dim": args.projection_dim,
@@ -461,6 +473,9 @@ if __name__ == '__main__':
         "save_training": args.save_training,
         "save_best": args.save_best,
     }
+
+    if args.dataset.lower() == 'cirr':
+        training_hyper_params["max_steps"] = args.max_steps
 
     if args.api_key and args.workspace:
         print("Comet logging ENABLED")

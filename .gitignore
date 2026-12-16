@@ -274,3 +274,16 @@ runs/
 *.pt
 *.pth
 *.ckpt
+
+# CIRR dataset
+/cirr_dataset/
+/cirr_img_raw/
+/cirr_img_raw.zip
+
+# Training outputs
+/models/
+
+# Agent configuration and cache
+.env.*
+!.env.example
+/feature_cache/
